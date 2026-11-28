@@ -62,6 +62,18 @@ To link `brief-xd` globally from your local checkout:
 bun link
 ```
 
+### Option 4: Ask your AI agent to install it
+
+Paste this prompt into your AI coding agent (Antigravity, Claude Code, Codex, Cursor, etc.) to have it install `brief-xd` and its skill automatically:
+
+```text
+Install brief-xd globally and add its agent skill so you can generate interactive HTML reports for me:
+
+1. Install the CLI globally using Bun (`bun add -g github:The-darknova/brief-xd`) or npm (`npm install -g github:The-darknova/brief-xd`).
+2. Install the skill: `npx skills add The-darknova/brief-xd --skill brief-xd`.
+3. Verify the installation by running `brief-xd --help` and `brief-xd schema`.
+```
+
 ## Quick Start & CLI Usage
 
 ```bash
