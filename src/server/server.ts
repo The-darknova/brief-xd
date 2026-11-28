@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
+import { WebSocketServer, type WebSocket } from "ws";
 import { buildReportHtml } from "../compiler/build-html.ts";
 import { parseReportFile } from "../compiler/parse.ts";
 
@@ -60,26 +62,42 @@ export async function isServerAlive(state: ServerState | null): Promise<boolean>
   }
 }
 
-export function createBriefServer(port = 0) {
+async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return (raw ? JSON.parse(raw) : {}) as T;
+}
+
+function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(data));
+}
+
+export interface RunningBriefServer {
+  server: Server;
+  port: number;
+  url: string;
+  stop: () => void;
+}
+
+export async function startBriefServer(port = 0, exitOnStop = true): Promise<RunningBriefServer> {
   const sessions = new Map<string, SessionRecord>();
   const pathToSession = new Map<string, string>();
   const watchers = new Map<string, FSWatcher>();
-  const wsClients = new Set<{ send: (msg: string) => void }>();
+  const wsClients = new Set<WebSocket>();
   const pollWaiters = new Map<string, Array<(payload: unknown) => void>>();
 
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  const resetIdle = () => {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      shutdown();
-    }, 30 * 60 * 1000);
-  };
+  let actualPort = port;
 
   const broadcastReload = () => {
     for (const ws of wsClients) {
-      try {
+      if (ws.readyState === ws.OPEN) {
         ws.send("reload");
-      } catch {
+      } else {
         wsClients.delete(ws);
       }
     }
@@ -97,7 +115,7 @@ export function createBriefServer(port = 0) {
       });
       watchers.set(specPath, w);
     } catch {
-      // ignore watch failures on non-existent or unsupported filesystems
+      // ignore watch failures
     }
   };
 
@@ -109,40 +127,63 @@ export function createBriefServer(port = 0) {
     if (session.queue.length > 0) {
       const items = session.queue.splice(0, session.queue.length);
       const resolveAll = waiters.splice(0, waiters.length);
-      for (const res of resolveAll) {
-        res({ ok: true, ended: false, feedback: items });
+      for (const resolveFn of resolveAll) {
+        resolveFn({ ok: true, ended: false, feedback: items });
       }
     } else if (session.ended) {
       const resolveAll = waiters.splice(0, waiters.length);
-      for (const res of resolveAll) {
-        res({ ok: true, ended: true, feedback: [] });
+      for (const resolveFn of resolveAll) {
+        resolveFn({ ok: true, ended: true, feedback: [] });
       }
     }
   };
 
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
-    async fetch(req, srv) {
-      resetIdle();
-      const url = new URL(req.url);
+  let server: Server;
+  let wss: WebSocketServer;
 
-      if (url.pathname === "/ws") {
-        if (srv.upgrade(req)) return undefined;
-        return new Response("Upgrade failed", { status: 400 });
+  const stop = (shouldExit = false) => {
+    if (idleTimer) clearTimeout(idleTimer);
+    for (const w of watchers.values()) w.close();
+    watchers.clear();
+    for (const ws of wsClients) {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    wsClients.clear();
+    wss.close();
+    server.close();
+    if (shouldExit) {
+      clearServerState();
+      process.exit(0);
+    }
+  };
+
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      stop(exitOnStop);
+    }, 30 * 60 * 1000);
+  };
+
+  server = createServer(async (req, res) => {
+    resetIdle();
+    const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${actualPort}`);
+
+    try {
+      if (reqUrl.pathname === "/api/health") {
+        return sendJson(res, 200, { ok: true, sessions: sessions.size });
       }
 
-      if (url.pathname === "/api/health") {
-        return Response.json({ ok: true, sessions: sessions.size });
-      }
-
-      if (url.pathname === "/api/sessions" && req.method === "POST") {
-        const body = (await req.json()) as { specPath?: string };
-        if (!body.specPath) return Response.json({ error: "specPath required" }, { status: 400 });
+      if (reqUrl.pathname === "/api/sessions" && req.method === "POST") {
+        const body = await readJsonBody<{ specPath?: string }>(req);
+        if (!body.specPath) return sendJson(res, 400, { error: "specPath required" });
         const abs = resolve(body.specPath);
         const parsed = parseReportFile(abs);
         if (!parsed.ok) {
-          return Response.json({ error: "Invalid spec", details: parsed.errors }, { status: 400 });
+          return sendJson(res, 400, { error: "Invalid spec", details: parsed.errors });
         }
 
         let id = pathToSession.get(abs);
@@ -162,117 +203,136 @@ export function createBriefServer(port = 0) {
           existing.ended = false;
         }
         ensureWatch(abs);
-        return Response.json({
+        return sendJson(res, 200, {
           sessionId: id,
-          url: `http://127.0.0.1:${srv.port}/report/${id}`,
+          url: `http://127.0.0.1:${actualPort}/report/${id}`,
         });
       }
 
-      if (url.pathname.startsWith("/report/")) {
-        const id = url.pathname.slice("/report/".length);
+      if (reqUrl.pathname.startsWith("/report/")) {
+        const id = reqUrl.pathname.slice("/report/".length);
         const session = sessions.get(id);
-        if (!session) return new Response("Session not found", { status: 404 });
+        if (!session) {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          return res.end("Session not found");
+        }
         const parsed = parseReportFile(session.specPath);
         if (!parsed.ok) {
-          return new Response(
-            `<html><body><h1>Spec validation error</h1><pre>${parsed.errors.join("\n")}</pre></body></html>`,
-            { status: 400, headers: { "Content-Type": "text/html; charset=utf-8" } },
-          );
+          res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+          return res.end(`<html><body><h1>Spec validation error</h1><pre>${parsed.errors.join("\n")}</pre></body></html>`);
         }
         const html = buildReportHtml(parsed.spec, { liveReload: true, sessionId: id });
-        return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(html);
       }
 
-      if (url.pathname === "/api/feedback" && req.method === "POST") {
-        const body = (await req.json()) as {
+      if (reqUrl.pathname === "/api/feedback" && req.method === "POST") {
+        const body = await readJsonBody<{
           sessionId?: string;
           prompt?: string;
           flagged?: Array<{ kind: string; label: string; context?: unknown }>;
-        };
+        }>(req);
         const session = body.sessionId ? sessions.get(body.sessionId) : undefined;
-        if (!session) return Response.json({ error: "Session not found" }, { status: 404 });
+        if (!session) return sendJson(res, 404, { error: "Session not found" });
         session.queue.push({
           prompt: body.prompt ?? "",
           flagged: body.flagged ?? [],
           timestamp: new Date().toISOString(),
         });
         wakeWaiters(session.id);
-        return Response.json({ ok: true });
+        return sendJson(res, 200, { ok: true });
       }
 
-      if (url.pathname === "/api/poll") {
-        const idOrPath = url.searchParams.get("sessionId") ?? "";
-        const id = sessions.has(idOrPath)
-          ? idOrPath
-          : pathToSession.get(resolve(idOrPath));
+      if (reqUrl.pathname === "/api/poll") {
+        const idOrPath = reqUrl.searchParams.get("sessionId") ?? "";
+        const id = sessions.has(idOrPath) ? idOrPath : pathToSession.get(resolve(idOrPath));
         const session = id ? sessions.get(id) : undefined;
-        if (!session) return Response.json({ error: "Session not found" }, { status: 404 });
+        if (!session) return sendJson(res, 404, { error: "Session not found" });
 
         if (session.queue.length > 0) {
           const items = session.queue.splice(0, session.queue.length);
-          return Response.json({ ok: true, ended: false, feedback: items });
+          return sendJson(res, 200, { ok: true, ended: false, feedback: items });
         }
         if (session.ended) {
-          return Response.json({ ok: true, ended: true, feedback: [] });
+          return sendJson(res, 200, { ok: true, ended: true, feedback: [] });
         }
 
-        const payload = await new Promise<unknown>((res) => {
+        const payload = await new Promise<unknown>((resolveFn) => {
           const list = pollWaiters.get(session.id) ?? [];
-          list.push(res);
+          list.push(resolveFn);
           pollWaiters.set(session.id, list);
         });
-        return Response.json(payload);
+        return sendJson(res, 200, payload);
       }
 
-      if (url.pathname === "/api/reply" && req.method === "POST") {
-        const body = (await req.json()) as { sessionId?: string; message?: string };
+      if (reqUrl.pathname === "/api/reply" && req.method === "POST") {
+        const body = await readJsonBody<{ sessionId?: string; message?: string }>(req);
         const idOrPath = body.sessionId ?? "";
         const id = sessions.has(idOrPath) ? idOrPath : pathToSession.get(resolve(idOrPath));
         const session = id ? sessions.get(id) : undefined;
-        if (!session) return Response.json({ error: "Session not found" }, { status: 404 });
+        if (!session) return sendJson(res, 404, { error: "Session not found" });
         session.lastReply = body.message ?? "";
         broadcastReload();
-        return Response.json({ ok: true });
+        return sendJson(res, 200, { ok: true });
       }
 
-      if (url.pathname === "/api/end" && req.method === "POST") {
-        const body = (await req.json()) as { sessionId?: string };
+      if (reqUrl.pathname === "/api/end" && req.method === "POST") {
+        const body = await readJsonBody<{ sessionId?: string }>(req);
         const idOrPath = body.sessionId ?? "";
         const id = sessions.has(idOrPath) ? idOrPath : pathToSession.get(resolve(idOrPath));
         const session = id ? sessions.get(id) : undefined;
-        if (!session) return Response.json({ error: "Session not found" }, { status: 404 });
+        if (!session) return sendJson(res, 404, { error: "Session not found" });
         session.ended = true;
         wakeWaiters(session.id);
-        return Response.json({ ok: true });
+        return sendJson(res, 200, { ok: true });
       }
 
-      if (url.pathname === "/api/stop" && req.method === "POST") {
-        setTimeout(shutdown, 50);
-        return Response.json({ ok: true });
+      if (reqUrl.pathname === "/api/stop" && req.method === "POST") {
+        sendJson(res, 200, { ok: true });
+        setTimeout(() => stop(exitOnStop), 50);
+        return;
       }
 
-      return new Response("Not found", { status: 404 });
-    },
-    websocket: {
-      open(ws) {
-        wsClients.add(ws);
-      },
-      close(ws) {
-        wsClients.delete(ws);
-      },
-      message() {},
-    },
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("Not found");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      sendJson(res, 500, { error: msg });
+    }
   });
 
-  function shutdown() {
-    if (idleTimer) clearTimeout(idleTimer);
-    for (const w of watchers.values()) w.close();
-    watchers.clear();
-    clearServerState();
-    server.stop(true);
-    process.exit(0);
-  }
+  wss = new WebSocketServer({ noServer: true });
+  wss.on("connection", (ws) => {
+    wsClients.add(ws);
+    ws.on("close", () => wsClients.delete(ws));
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${actualPort}`);
+    if (reqUrl.pathname === "/ws") {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  await new Promise<void>((resolveListen) => {
+    server.listen(port, "127.0.0.1", () => {
+      const addr = server.address();
+      if (addr && typeof addr === "object") {
+        actualPort = addr.port;
+      }
+      resolveListen();
+    });
+  });
 
   resetIdle();
-  return { server, shutdown };
+  return {
+    server,
+    port: actualPort,
+    url: `http://127.0.0.1:${actualPort}`,
+    stop: () => stop(false),
+  };
 }

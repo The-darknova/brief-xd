@@ -18,13 +18,27 @@ Built for AI agent analytical reports: security audits, benchmarks, incident pos
 - **Editorial Analytical Chrome**: Sticky TOC sidebar, section tabs, global search, light/dark toggle, and print-to-PDF CSS.
 - **Viewer-First + Optional Feedback**: Live reload on spec edits, plus an optional `Flag / Ask` drawer (`brief-xd poll` / `brief-xd reply`).
 
-## Quick Start
+## Install & Quick Start
+
+Run directly from GitHub with `npx` (requires Node.js >= 18):
+
+```bash
+npx -y github:<your-user>/brief-xd examples/security-audit.yaml
+```
+
+Or install globally + add the agent skill:
+
+```bash
+npm install -g github:<your-user>/brief-xd
+npx skills add <your-user>/brief-xd --skill brief-xd
+```
+
+### Local Development (Bun)
 
 ```bash
 bun install
 make build
 make check
-bun link   # exposes `brief-xd` globally
 ```
 
 ```bash

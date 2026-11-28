@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { resolve } from "node:path";
 import { buildReportHtml } from "../src/compiler/build-html.ts";
 import { parseReportFile, parseReportString } from "../src/compiler/parse.ts";
-import { createBriefServer } from "../src/server/server.ts";
+import { startBriefServer } from "../src/server/server.ts";
 
 describe("brief-xd schema & parser", () => {
   it("validates the example security-audit.yaml", () => {
@@ -61,8 +61,8 @@ describe("brief-xd self-contained HTML compiler", () => {
 
 describe("brief-xd server & feedback loop", () => {
   it("registers a session, serves HTML, and delivers feedback via poll", async () => {
-    const { server } = createBriefServer(0);
-    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const srv = await startBriefServer(0, false);
+    const baseUrl = srv.url;
     try {
       const specPath = resolve(import.meta.dir, "../examples/security-audit.yaml");
       const regRes = await fetch(`${baseUrl}/api/sessions`, {
@@ -98,7 +98,7 @@ describe("brief-xd server & feedback loop", () => {
       expect(poll.ended).toBe(false);
       expect(poll.feedback[0]?.prompt).toBe("Drill into SEC-104");
     } finally {
-      server.stop(true);
+      srv.stop();
     }
   });
 });

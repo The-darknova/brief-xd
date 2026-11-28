@@ -4,7 +4,15 @@
   "description": "Standalone CLI and self-contained HTML compiler for interactive AI agent reports (tables, matrices, charts, graphs, KPIs, and evidence drawers).",
   "type": "module",
   "bin": {
-    "brief-xd": "./bin/brief-xd.ts"
+    "brief-xd": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    ".agents/skills",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
   },
   "scripts": {
     "build": "bun run scripts/build-runtime.ts",
@@ -14,11 +22,13 @@
   },
   "dependencies": {
     "echarts": "^6.1.0",
+    "ws": "^8.23.1",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.0.2"
   }
 }

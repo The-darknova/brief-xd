@@ -1,15 +1,18 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { buildReportHtml } from "../src/compiler/build-html.ts";
 import { parseReportFile } from "../src/compiler/parse.ts";
 import { ReportSpecSchema } from "../src/schema/report.ts";
 import {
   clearServerState,
-  createBriefServer,
   isServerAlive,
   readServerState,
+  startBriefServer,
   writeServerState,
 } from "../src/server/server.ts";
 
@@ -30,7 +33,8 @@ Usage:
 function openInBrowser(url: string): void {
   const opener = process.platform === "darwin" ? "open" : "xdg-open";
   try {
-    Bun.spawn([opener, url], { stdio: ["ignore", "ignore", "ignore"], detached: true });
+    const child = spawn(opener, [url], { stdio: "ignore", detached: true });
+    child.unref();
   } catch {
     // ignore if headless
   }
@@ -43,14 +47,15 @@ async function ensureServerRunning(): Promise<string> {
   }
   clearServerState();
 
-  const proc = Bun.spawn([process.execPath, import.meta.path, "--serve-daemon"], {
-    stdio: ["ignore", "ignore", "ignore"],
+  const selfPath = fileURLToPath(import.meta.url);
+  const child = spawn(process.execPath, [selfPath, "--serve-daemon"], {
+    stdio: "ignore",
     detached: true,
   });
-  proc.unref();
+  child.unref();
 
   for (let i = 0; i < 30; i++) {
-    await Bun.sleep(100);
+    await sleep(100);
     const st = readServerState();
     if (await isServerAlive(st)) {
       return st!.url;
@@ -74,15 +79,20 @@ if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
 
 if (args[0] === "--serve-daemon") {
   const port = Number(getFlagValue(args, "--port") ?? 0);
-  const { server } = createBriefServer(port);
+  const srv = await startBriefServer(port, true);
   writeServerState({
     pid: process.pid,
-    port: server.port ?? port,
-    url: `http://127.0.0.1:${server.port}`,
+    port: srv.port,
+    url: srv.url,
   });
-  process.on("SIGTERM", () => process.exit(0));
-  process.on("SIGINT", () => process.exit(0));
-  // Keep daemon alive
+  process.on("SIGTERM", () => {
+    clearServerState();
+    process.exit(0);
+  });
+  process.on("SIGINT", () => {
+    clearServerState();
+    process.exit(0);
+  });
   await new Promise(() => {});
 }
 

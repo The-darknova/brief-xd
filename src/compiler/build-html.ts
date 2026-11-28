@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ReportSpec } from "../schema/report.ts";
 
 function escapeHtml(input: string): string {
@@ -15,9 +16,10 @@ function safeJsonForScript(data: unknown): string {
 }
 
 function resolveDistDir(): string {
-  // Resolve relative to package root (works both from src/ and bin/)
-  const here = dirname(import.meta.path);
+  // Resolve relative to package root (works from src/, dist/, or bin/)
+  const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    here,
     resolve(here, "../../dist"),
     resolve(here, "../dist"),
     resolve(process.cwd(), "dist"),
