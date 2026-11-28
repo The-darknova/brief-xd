@@ -1,0 +1,24 @@
+{
+  "name": "brief-xd",
+  "version": "0.1.0",
+  "description": "Standalone CLI and self-contained HTML compiler for interactive AI agent reports (tables, matrices, charts, graphs, KPIs, and evidence drawers).",
+  "type": "module",
+  "bin": {
+    "brief-xd": "./bin/brief-xd.ts"
+  },
+  "scripts": {
+    "build": "bun run scripts/build-runtime.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "dev": "bun run ./bin/brief-xd.ts"
+  },
+  "dependencies": {
+    "echarts": "^6.1.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

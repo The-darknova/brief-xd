@@ -1,0 +1,193 @@
+version: "1"
+title: "Cluster Security & Latency Audit"
+subtitle: "Automated post-deployment assessment across staging and production namespaces"
+summary: |
+  Overall posture is **healthy** with 2 medium-severity findings in ingress TLS policy and elevated p99 latency on `auth-worker` during peak traffic.
+  - All critical CVE checks passed.
+  - Zero unauthorized egress connections detected.
+theme: auto
+metadata:
+  author: "Security & SRE Agent"
+  date: "2026-11-28"
+  environment: "prod-us-east1"
+  status: "Completed"
+  tags:
+    - security
+    - sre
+    - k8s
+
+kpis:
+  - label: "Findings (Critical)"
+    value: 0
+    delta: "0 vs last week"
+    trend: flat
+    status: good
+    sparkline: [2, 1, 1, 0, 0, 0]
+  - label: "Findings (Medium)"
+    value: 2
+    delta: "-3"
+    trend: down
+    status: warn
+    sparkline: [6, 5, 5, 4, 3, 2]
+  - label: "API p99 Latency"
+    value: 142
+    unit: "ms"
+    delta: "+18%"
+    trend: up
+    status: warn
+    sparkline: [110, 115, 118, 121, 134, 142]
+  - label: "Policy Compliance"
+    value: "96.4"
+    unit: "%"
+    delta: "+2.1%"
+    trend: up
+    status: good
+    sparkline: [91, 92, 93, 94, 95, 96.4]
+
+sections:
+  - id: findings
+    title: "Security Findings"
+    tab: "Security"
+    description: "Sortable, filterable inventory of detected issues and controls."
+    blocks:
+      - type: table
+        id: findings-table
+        title: "Detected Findings"
+        pageSize: 10
+        defaultSort:
+          key: score
+          dir: desc
+        columns:
+          - key: id
+            label: "ID"
+            type: code
+          - key: severity
+            label: "Severity"
+            type: badge
+            filterable: true
+          - key: service
+            label: "Service"
+            type: text
+            filterable: true
+          - key: title
+            label: "Title"
+            type: text
+          - key: score
+            label: "CVSS / Risk"
+            type: number
+            align: right
+          - key: status
+            label: "Status"
+            type: badge
+            filterable: true
+        rows:
+          - id: "SEC-104"
+            severity: "Medium"
+            service: "ingress-gw"
+            title: "TLS 1.2 weak cipher suite enabled"
+            score: 5.4
+            status: "Open"
+          - id: "SEC-109"
+            severity: "Medium"
+            service: "auth-worker"
+            title: "JWT refresh TTL exceeds 7d policy"
+            score: 5.1
+            status: "Open"
+          - id: "SEC-098"
+            severity: "Low"
+            service: "billing-api"
+            title: "Missing X-Content-Type-Options header"
+            score: 3.1
+            status: "Resolved"
+          - id: "SEC-092"
+            severity: "Pass"
+            service: "payments-db"
+            title: "mTLS and KMS envelope encryption verified"
+            score: 0.0
+            status: "Pass"
+
+      - type: matrix
+        id: risk-matrix
+        title: "Service Control Matrix"
+        description: "Click any cell to inspect control evidence."
+        variant: scorecard
+        rows: ["ingress-gw", "auth-worker", "billing-api", "payments-db"]
+        cols: ["mTLS", "RBAC", "Egress Lock", "Audit Log"]
+        cells:
+          - { row: "ingress-gw", col: "mTLS", value: "Pass", status: "good", detail: "Strict mTLS enforced at Envoy sidecar." }
+          - { row: "ingress-gw", col: "RBAC", value: "Pass", status: "good" }
+          - { row: "ingress-gw", col: "Egress Lock", value: "Warn", status: "warn", detail: "Wildcard *.googleapis.com egress rule is broader than needed." }
+          - { row: "ingress-gw", col: "Audit Log", value: "Pass", status: "good" }
+          - { row: "auth-worker", col: "mTLS", value: "Pass", status: "good" }
+          - { row: "auth-worker", col: "RBAC", value: "Warn", status: "warn", detail: "ServiceAccount has cluster-wide secret read in staging." }
+          - { row: "auth-worker", col: "Egress Lock", value: "Pass", status: "good" }
+          - { row: "auth-worker", col: "Audit Log", value: "Pass", status: "good" }
+          - { row: "billing-api", col: "mTLS", value: "Pass", status: "good" }
+          - { row: "billing-api", col: "RBAC", value: "Pass", status: "good" }
+          - { row: "billing-api", col: "Egress Lock", value: "Pass", status: "good" }
+          - { row: "billing-api", col: "Audit Log", value: "Pass", status: "good" }
+          - { row: "payments-db", col: "mTLS", value: "Pass", status: "good" }
+          - { row: "payments-db", col: "RBAC", value: "Pass", status: "good" }
+          - { row: "payments-db", col: "Egress Lock", value: "Pass", status: "good" }
+          - { row: "payments-db", col: "Audit Log", value: "Pass", status: "good" }
+
+  - id: performance
+    title: "Latency & Traffic Trends"
+    tab: "Performance"
+    blocks:
+      - type: chart
+        id: latency-chart
+        title: "p95 vs p99 Latency (Last 6 Hours)"
+        chartType: area
+        xAxis:
+          categories: ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00"]
+        yAxis:
+          label: "Latency"
+          unit: "ms"
+        series:
+          - name: "p95"
+            data: [68, 72, 74, 79, 84, 88]
+          - name: "p99"
+            data: [110, 115, 118, 121, 134, 142]
+
+  - id: topology
+    title: "Service Dependency Graph"
+    tab: "Architecture"
+    blocks:
+      - type: graph
+        id: dep-graph
+        title: "Request & Trust Path"
+        layout: dag
+        nodes:
+          - { id: "edge", label: "Cloudflare Edge", status: "good", value: 24, detail: "WAF + DDoS mitigation active" }
+          - { id: "ingress", label: "ingress-gw", status: "warn", value: 26, detail: "TLS 1.2 cipher cleanup pending" }
+          - { id: "auth", label: "auth-worker", status: "warn", value: 22, detail: "p99 spike at 14:00 UTC" }
+          - { id: "billing", label: "billing-api", status: "good", value: 20 }
+          - { id: "db", label: "payments-db", status: "good", value: 28, detail: "Encrypted PostgreSQL primary" }
+        edges:
+          - { source: "edge", target: "ingress", label: "HTTPS" }
+          - { source: "ingress", target: "auth", label: "mTLS" }
+          - { source: "ingress", target: "billing", label: "mTLS" }
+          - { source: "auth", target: "db", label: "pg-tls" }
+          - { source: "billing", target: "db", label: "pg-tls" }
+
+  - id: evidence
+    title: "Evidence & Raw Logs"
+    tab: "Security"
+    blocks:
+      - type: evidence
+        title: "Collected Scan Artifacts"
+        items:
+          - title: "TLS Cipher Probe Output (ingress-gw)"
+            kind: log
+            source: "testssl.sh"
+            badge: "SEC-104"
+            content: |
+              TLSv1.2  TLS_RSA_WITH_AES_128_CBC_SHA256   offered (weak)
+              TLSv1.3  TLS_AES_256_GCM_SHA384            offered (preferred)
+          - title: "Recommended Ingress Patch"
+            kind: diff
+            source: "k8s/ingress-tls.yaml"
+            content: |
+              - minProtocolVersion: TLSv1_2
+              + minProtocolVersion: TLSv1_3
