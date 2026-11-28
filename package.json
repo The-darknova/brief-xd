@@ -2,6 +2,12 @@
   "name": "brief-xd",
   "version": "0.1.0",
   "description": "Standalone CLI and self-contained HTML compiler for interactive AI agent reports (tables, matrices, charts, graphs, KPIs, and evidence drawers).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/The-darknova/brief-xd.git"
+  },
+  "homepage": "https://github.com/The-darknova/brief-xd#readme",
   "type": "module",
   "bin": {
     "brief-xd": "./dist/cli.js"
@@ -9,7 +15,8 @@
   "files": [
     "dist",
     ".agents/skills",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"
