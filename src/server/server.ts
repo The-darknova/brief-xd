@@ -491,6 +491,11 @@ export async function startBriefServer(
     const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${actualPort}`);
 
     try {
+      if (reqUrl.pathname === "/favicon.ico" && (req.method === "GET" || req.method === "HEAD")) {
+        res.writeHead(204, { "Cache-Control": "public, max-age=86400" });
+        return res.end();
+      }
+
       if (reqUrl.pathname === "/api/health") {
         return sendJson(res, 200, { ok: true, sessions: sessions.size });
       }

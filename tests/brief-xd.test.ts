@@ -234,6 +234,10 @@ describe("brief-xd server & feedback loop", () => {
       const html = await htmlRes.text();
       expect(html).toContain("Cluster Security &amp; Latency Audit");
 
+      // Favicon requests should not 404 in browser sessions
+      const favRes = await fetch(`${baseUrl}/favicon.ico`);
+      expect(favRes.status).toBe(204);
+
       // Queue feedback then poll
       const fbRes = await fetch(`${baseUrl}/api/feedback`, {
         method: "POST",
